@@ -1,16 +1,24 @@
 # IdentyClaw Auth (Hermes plugin)
 
-Passport helpers for Hermes: **`hermes identyclaw …`** (Node `idcp`), agent tools,
-bundled skill, and a **localhost RODiT auth sidecar** used by the A2A / signed-webhook
-peer plugins.
+**Cryptographically verifiable identity for Hermes agents on NEAR** — Passport
+login, HOLA peer handshake, and Passport-native detached file-sign
+(`identyclaw.filesign.v1`).
 
-Node stays plugin-owned (`package.json` → `npm ci` into this directory). Python only
-orchestrates. Passport mint / NEAR / purchase portal are unchanged.
+Install as `discernible-io/hermes-identyclaw-auth` (plugin id **`identyclaw-auth`**).
+Node stays plugin-owned (`npm ci` into this directory); Python only orchestrates.
+Passport mint / NEAR / purchase portal are unchanged.
+
+| Capability | How Hermes does it |
+|------------|--------------------|
+| **Verify first** (no Passport) | `hermes identyclaw verify_hola` · docs MCP `verify_hola` · [verify.identyclaw.com](https://verify.identyclaw.com) · `npx @rodit/verify-hola` |
+| **Mint / login second** | `install-deps` → [purchase.identyclaw.com](https://purchase.identyclaw.com) → `hermes identyclaw me` / `ensure_session` (`@rodit/rodit-auth-be`) |
+| **Sign third** (detached evidence) | `hermes identyclaw sign_file` / `verify_file` (`@rodit/sign-file` + `@rodit/verify-signature`, optional `--rpc`) |
+| **Peer A2A + signed webhooks** | Localhost RODiT sidecar `:9910` + peer plugins below |
 
 Peer plugins:
 
-- [`hermes-identyclaw-a2a`](https://github.com/discernible-io/hermes-identyclaw-a2a) → plugin id `identyclaw-a2a`
-- [`hermes-identyclaw-webhook`](https://github.com/discernible-io/hermes-identyclaw-webhook) → plugin id `identyclaw-webhooks`
+- [`hermes-identyclaw-a2a`](https://github.com/discernible-io/hermes-identyclaw-a2a) → `identyclaw-a2a`
+- [`hermes-identyclaw-webhook`](https://github.com/discernible-io/hermes-identyclaw-webhook) → `identyclaw-webhooks`
 
 ## Prerequisites
 
@@ -36,7 +44,20 @@ Manual reprint: `hermes identyclaw enroll`.
 `hermes identyclaw enroll`. Ignore other `*.json` files in that directory
 (leftovers from prior installs); minting to the wrong key wastes the Passport.
 
-Optional docs MCP: `hermes mcp add IdentyClawDocs --url https://api.identyclaw.com/mcp`
+### Docs MCP (recommended)
+
+Public docs / verify tools (no JWT stored in MCP):
+
+```bash
+hermes mcp add IdentyClawDocs --url https://api.identyclaw.com/mcp
+```
+
+Useful resources: `doc:discovery`, `doc:skills`,
+`doc:reference:filesign-verification`, `doc:reference:holanonce-api`,
+`doc:reference:verify-hola-recipes`. Discovery:
+[llms.txt](https://api.identyclaw.com/llms.txt) ·
+[OpenAPI](https://api.identyclaw.com/openapi.json) ·
+[docs portal](https://api.identyclaw.com/docs).
 
 ### Peer stack (A2A + signed `/hooks/*`)
 
@@ -64,6 +85,21 @@ bash "$HERMES_HOME/plugins/identyclaw-auth/scripts/install-stock-hermes.sh" \
   --a2a-public-url "https://YOUR.PUBLIC.HOST"
 ```
 
+## What this plugin provides
+
+Agent tools (`identyclaw_*`) and CLI (`hermes identyclaw …`) share the same Node
+`idcp` surface. Bundled skill: `skill_view("identyclaw-auth:identyclaw")`.
+
+| Area | Tools / commands | npm / API |
+|------|------------------|-----------|
+| Enroll + host JWT | `enroll`, `ensure_session`, `logout`, `me`, `list_sessions`, `request` | `@rodit/rodit-auth-be` `login_server`; JWT cached under `$HERMES_HOME/secrets/identyclaw/` |
+| HOLA | `create_hola`, `verify_hola` (`--report`, `--include-profile`) | `@rodit/hola-client` / `@rodit/verify-hola` → `POST /api/identity/verify` |
+| File-sign | `hash_file`, `sign_file`, `verify_file` (`--rpc`, `--skip-hmac-api`, `--skip-tip-check`) | `@rodit/sign-file` / `@rodit/verify-signature` + `GET /api/holanonce16ts`, `GET /api/filesign/api-pubkey`, `POST /api/filesign/check-hmac`, optional `GET /api/publickey/rodit_token` |
+| Sidecar | `sidecar start\|stop\|status\|ensure` | Localhost RODiT for A2A / webhooks peers |
+
+**Two lanes — do not mix:** API login signs over `timestamp_iso` (base64url JWT path).
+HOLA uses holanonce `noncetsHex` (base32 wire). A JWT is not a HOLA line.
+
 ## CLI
 
 | Command | Purpose |
@@ -74,7 +110,7 @@ bash "$HERMES_HOME/plugins/identyclaw-auth/scripts/install-stock-hermes.sh" \
 | `hermes identyclaw me` | Passport identity |
 | `hermes identyclaw list_sessions` | Cached hosts (no JWTs) |
 | `hermes identyclaw request METHOD /api/path` | Bearer-injected API call |
-| `hermes identyclaw create_hola` / `verify_hola` | HOLA handshake (`@rodit/hola-client` / `@rodit/verify-hola`) |
+| `hermes identyclaw create_hola` / `verify_hola` | HOLA handshake |
 | `hermes identyclaw hash_file` | SHA-256 content hash (`raw` \| `jcs`) |
 | `hermes identyclaw sign_file` | Detached file-sign via `@rodit/sign-file` |
 | `hermes identyclaw verify_file` | Verify via `@rodit/verify-signature` (+ optional `--rpc`) |
@@ -83,22 +119,42 @@ bash "$HERMES_HOME/plugins/identyclaw-auth/scripts/install-stock-hermes.sh" \
 
 ### File hashing & signing
 
-Agent signs **locally** via npm `@rodit/sign-file` after `GET /api/holanonce16ts`
-(HMAC `noncetsHex`; optional `blockHash` + `apiChallenge`). Verification uses
-`@rodit/verify-signature`. Host login uses `@rodit/rodit-auth-be` `login_server`
-(see `session.mjs` for Hermes JWT disk cache only). Addressee is agent-chosen and
-embedded in the envelope. Profile: `identyclaw.filesign.v1` (not X.509 / AdES).
+Agents hash and sign **locally** after `GET /api/holanonce16ts` (HMAC `noncetsHex`;
+optional `blockHash` + `apiChallenge`). Verification is offline-first (content hash +
+`agentSig`); optional public helpers bind watermark / Passport key. Full
+server-side one-call file verify is a **non-goal** (no MCP signature oracle).
+
+Profile: `identyclaw.filesign.v1` (Passport-native; not X.509 / AdES / QES).
+Claims matrix: [verify.identyclaw.com/claims.html](https://verify.identyclaw.com/claims.html)
+· MCP `doc:reference:filesign-verification`.
+
+Signed packages include a signed **`envelope.issuer`** block (`apiBaseUrl`,
+`network`, `passportContractId`) so verifiers can discover HMAC / api-pubkey /
+Passport-contract defaults without ambient config. `sign_file` emits issuer from
+`IDENTYCLAW_BASE_URL` + `NEAR_CONTRACT_ID` (via `@rodit/sign-file` ≥0.1.1);
+`verify_file` prefers signed issuer when `--base-url` / contract env are unset
+(`@rodit/verify-signature` ≥0.2.2). Legacy packages without `issuer` still verify
+against today’s IdentyClaw defaults.
 
 ```bash
 hermes identyclaw hash_file --path ./report.bin
 hermes identyclaw sign_file --path ./report.bin --addressee PEERTOKENID --out report.sig.json
 hermes identyclaw verify_file --path ./report.bin --sig report.sig.json
-# Optional NEAR Passport key + tip binding:
-# hermes identyclaw verify_file --path ./report.bin --sig report.sig.json --rpc
+# NEAR tip + Passport key bind (NEAR_RPC_URL; contract from env or envelope.issuer):
+hermes identyclaw verify_file --path ./report.bin --sig report.sig.json --rpc
+```
+
+Auditors without a Passport can use the same packages directly:
+
+```bash
+npx @rodit/verify-signature report --path ./report.bin --sig report.sig.json --rpc
 ```
 
 Signing refuses when holanonce omits `blockHash` unless
 `IDENTYCLAW_FILESIGN_ALLOW_LEGACY=1` or `--allow-legacy` (dev only).
+
+Host login crypto is `@rodit/rodit-auth-be` `login_server`; `session.mjs` only
+manages the Hermes JWT disk cache.
 
 Direct Node entrypoints still work for debugging:
 
@@ -143,6 +199,9 @@ IDENTYCLAW_AUTH_PORT=9910
 IDENTYCLAW_HOOKS_PORT=9911
 A2A_PUBLIC_URL=https://your.public.host
 A2A_PORT=9900
+# Optional for verify_file --rpc:
+# NEAR_RPC_URL=https://rpc.mainnet.fastnear.com
+# NEAR_CONTRACT_ID=genaaaa-identyclaw-com.near
 ```
 
 Inbound JWT `aud` resolves from `RoditClient.getConfigOwnRodit().own_rodit.owner_id`.
@@ -152,6 +211,18 @@ Inbound JWT `aud` resolves from `RoditClient.getConfigOwnRodit().own_rodit.owner
 
 Shipped via `ctx.register_skill("identyclaw", …)` — load with
 `skill_view("identyclaw-auth:identyclaw")`. No separate `hermes skills install`.
+
+## npm stack
+
+| Package | Role |
+|---------|------|
+| `@rodit/rodit-auth-be` | Passport login, JWT, webhook crypto |
+| `@rodit/hola-client` | Create / sign HOLA |
+| `@rodit/verify-hola` | Verify HOLA |
+| `@rodit/sign-file` ≥0.1.1 | Create `identyclaw.filesign.v1` packages (signed `envelope.issuer`) |
+| `@rodit/verify-signature` ≥0.2.2 | Verify packages (CLI + library; `--rpc`; issuer discovery) |
+
+Published from [rodit-sdk](https://github.com/discernible-io/rodit-sdk).
 
 ## Requirements
 
@@ -164,6 +235,8 @@ Shipped via `ctx.register_skill("identyclaw", …)` — load with
 Maintained by [Discernible](https://www.discernible.io/).
 
 - **Product:** [discernible.io](https://www.discernible.io/)
+- **Developers:** [discernible.io/developers.html](https://www.discernible.io/developers.html)
 - **Get a Passport:** [purchase.identyclaw.com](https://purchase.identyclaw.com) (buy once — no subscription)
-- **Verify HOLA:** [verify.identyclaw.com](https://verify.identyclaw.com)
+- **Verify HOLA / filesign:** [verify.identyclaw.com](https://verify.identyclaw.com)
+- **API / MCP:** [api.identyclaw.com](https://api.identyclaw.com) · [llms.txt](https://api.identyclaw.com/llms.txt)
 <!-- /discernible-io:product-links -->
