@@ -128,11 +128,19 @@ Profile: `identyclaw.filesign.v1` (Passport-native; not X.509 / AdES / QES).
 Claims matrix: [verify.identyclaw.com/claims.html](https://verify.identyclaw.com/claims.html)
 · MCP `doc:reference:filesign-verification`.
 
+Signed packages include a signed **`envelope.issuer`** block (`apiBaseUrl`,
+`network`, `passportContractId`) so verifiers can discover HMAC / api-pubkey /
+Passport-contract defaults without ambient config. `sign_file` emits issuer from
+`IDENTYCLAW_BASE_URL` + `NEAR_CONTRACT_ID` (via `@rodit/sign-file` ≥0.1.1);
+`verify_file` prefers signed issuer when `--base-url` / contract env are unset
+(`@rodit/verify-signature` ≥0.2.2). Legacy packages without `issuer` still verify
+against today’s IdentyClaw defaults.
+
 ```bash
 hermes identyclaw hash_file --path ./report.bin
 hermes identyclaw sign_file --path ./report.bin --addressee PEERTOKENID --out report.sig.json
 hermes identyclaw verify_file --path ./report.bin --sig report.sig.json
-# NEAR tip + Passport key bind (NEAR_RPC_URL + NEAR_CONTRACT_ID):
+# NEAR tip + Passport key bind (NEAR_RPC_URL; contract from env or envelope.issuer):
 hermes identyclaw verify_file --path ./report.bin --sig report.sig.json --rpc
 ```
 
@@ -211,8 +219,8 @@ Shipped via `ctx.register_skill("identyclaw", …)` — load with
 | `@rodit/rodit-auth-be` | Passport login, JWT, webhook crypto |
 | `@rodit/hola-client` | Create / sign HOLA |
 | `@rodit/verify-hola` | Verify HOLA |
-| `@rodit/sign-file` | Create `identyclaw.filesign.v1` packages |
-| `@rodit/verify-signature` | Verify packages (CLI + library; `--rpc`) |
+| `@rodit/sign-file` ≥0.1.1 | Create `identyclaw.filesign.v1` packages (signed `envelope.issuer`) |
+| `@rodit/verify-signature` ≥0.2.2 | Verify packages (CLI + library; `--rpc`; issuer discovery) |
 
 Published from [rodit-sdk](https://github.com/discernible-io/rodit-sdk).
 
