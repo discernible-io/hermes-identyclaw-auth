@@ -1,17 +1,18 @@
 name: identyclaw-auth
-label: IdentyClaw Auth
+label: IdentyClaw Auth (DEPRECATED)
 version: 0.3.5
 manifest_version: 2
 api_version: 1
+deprecated: true
+replacement: https://github.com/discernible-io/hermes-identyclaw/tree/main/packages/auth
 description: >
-  IdentyClaw Passport auth for Hermes: enroll / host login (idcp), bundled
-  skill, and a localhost Node RODiT sidecar used by the A2A and signed-webhook
-  peer plugins (Path A: identyclaw-a2a sits beside core A2A; migrate-path-a-a2a.sh).
-  Node stays a plugin-owned sidecar; Python only orchestrates.
+  DEPRECATED — use discernible-io/hermes-identyclaw packages/auth (catalog
+  identyclaw-auth). This standalone repo is archived and will not receive
+  feature work. Historical SHA pins remain readable only.
 author: Discernible IO
 license: Apache-2.0
-homepage: https://github.com/discernible-io/hermes-identyclaw-auth
-tags: [identity, passport, near, rodit, hola, auth, sidecar]
+homepage: https://github.com/discernible-io/hermes-identyclaw/tree/main/packages/auth
+tags: [deprecated, identity, passport, near, rodit, hola, auth, sidecar]
 provides_hooks:
   - on_session_start
 provides_tools:
